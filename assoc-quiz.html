@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Опрос: ассоциативные связи</title>
+<meta name="claude:search" content="Простой опросник для лабораторной по ассоциативным сетям. Участник отвечает «да» или «нет» стрелками на вопросы вида «Вода — жидкость?», программа измеряет время ответа с точностью до миллисекунд и экспортирует результаты в CSV. Список вопросов загружается из CSV.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--fg:#1d1d1b;--mut:#6b6a66;--acc:#2f6fed;--ok:#1f8a4c;--bad:#c93a3a;--bd:#ddd9cf;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17181a;--card:#222427;--fg:#ececea;--mut:#9a9a95;--acc:#6b9bff;--ok:#4cc07f;--bad:#ef6b6b;--bd:#3a3c40}}
+:root[data-theme="dark"]{--bg:#17181a;--card:#222427;--fg:#ececea;--mut:#9a9a95;--acc:#6b9bff;--ok:#4cc07f;--bad:#ef6b6b;--bd:#3a3c40}
+html{height:100%}
+body{margin:0;min-height:100%;background:var(--bg);color:var(--fg);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;align-items:center;justify-content:center;padding:16px}
+main{width:100%;max-width:640px;background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:32px 28px;text-align:center}
+h1{font-size:1.6rem;margin:0 0 12px}
+p{margin:8px 0;color:var(--mut)}
+.q{font-size:2rem;font-weight:600;margin:28px 0;color:var(--fg)}
+.keys{display:flex;gap:12px;justify-content:center;margin:22px 0;flex-wrap:wrap}
+button,.btn{font:inherit;border:1px solid var(--bd);background:var(--card);color:var(--fg);border-radius:10px;padding:12px 22px;cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button.y{border-color:var(--ok)}button.n{border-color:var(--bad)}
+kbd{border:1px solid var(--bd);border-bottom-width:2px;border-radius:6px;padding:1px 8px;font:inherit;font-size:.9em;background:var(--bg);color:var(--fg)}
+.ok{color:var(--ok);font-weight:600;font-size:1.4rem}.bad{color:var(--bad);font-weight:600;font-size:1.4rem}
+input[type=text]{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--fg);width:min(100%,300px);box-sizing:border-box}
+details{margin-top:28px;text-align:left;border-top:1px solid var(--bd);padding-top:14px;color:var(--mut);font-size:.9rem}
+summary{cursor:pointer}
+.prog{font-size:.85rem;color:var(--mut)}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+const PRACTICE=[["Собака — животное?",1],["Стол — живое существо?",0],["Красный — цвет?",1]];
+const DEFAULT=[["Вода — жидкость?",1],["Канарейка — птица?",1],["Канарейка умеет петь?",1],["Страус умеет летать?",0],["Лёд — горячий?",0]];
+const SCRIPT_URL="https://script.google.com/macros/s/AKfycbyGavAABkPCOxgfj76OD6pHWjH6M0JyLx8WhYmfdOQI5hu-tDiogPe0nz-M2EYhp9dW/exec"; // вставьте сюда адрес веб-приложения Google Apps Script
+let Q=DEFAULT.slice(),S={phase:"start",items:[],i:0,res:[],pid:"",t0:0,started:""};
+try{const s=JSON.parse(localStorage.getItem("qs")||"null");if(Array.isArray(s)&&s.length)Q=s}catch(e){}
+const $=document.getElementById("app");
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function parseCSV(t){
+  t=t.replace(/^\uFEFF/,"");const d=(t.split("\n")[0].match(/;/g)||[]).length>(t.split("\n")[0].match(/,/g)||[]).length?";":",";
+  const rows=[];let r=[],f="",q=false;
+  for(let i=0;i<t.length;i++){const c=t[i];
+    if(q){if(c=='"'){if(t[i+1]=='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c=='"')q=true;else if(c==d){r.push(f);f=""}
+    else if(c=="\n"||c=="\r"){if(c=="\r"&&t[i+1]=="\n")i++;r.push(f);f="";rows.push(r);r=[]}
+    else f+=c}
+  if(f||r.length){r.push(f);rows.push(r)}
+  return rows.map(r=>[(r[0]||"").trim(),(r[1]||"").trim()]).filter(r=>r[0]&&(r[1]==="0"||r[1]==="1")).map(r=>[r[0],+r[1]]);
+}
+function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+function view(){
+  const p=S.phase,it=S.items[S.i];
+  if(p=="start"){
+    $.innerHTML=`<h1>Вы готовы пройти опрос?</h1>
+    <p>Вам будут показаны короткие утверждения. Нужно как можно быстрее ответить, верны они или нет.</p>
+    <p>Вопросов в основном тесте: <b>${Q.length}</b>. Сначала — ${PRACTICE.length} тренировочных.</p>
+    <p><input id="pid" type="text" placeholder="Ваше имя или код" value="${esc(S.pid)}"></p>
+    <p><button class="pri" id="go">Да, начать</button></p>
+    <details><summary>Для разработчика</summary>
+      <p>Загрузить список вопросов: CSV, 1-й столбец — вопрос, 2-й — 1 (да) или 0 (нет). Разделитель «,» или «;».</p>
+      <input type="file" id="f" accept=".csv,.txt">
+      <p id="info">Сейчас в списке: ${Q.length} вопр.</p>
+      <button id="rst">Вернуть демо-вопросы</button></details>`;
+    $.querySelector("#go").onclick=begin;
+    $.querySelector("#f").onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();
+      r.onload=()=>{const rows=parseCSV(r.result);const i=$.querySelector("#info");
+        if(!rows.length){i.textContent="Не удалось прочитать вопросы. Проверьте формат.";return}
+        Q=rows;try{localStorage.setItem("qs",JSON.stringify(Q))}catch(e){}
+        i.textContent="Загружено вопросов: "+rows.length;$.querySelector("p b").textContent=rows.length};
+      r.readAsText(f,"utf-8")};
+    $.querySelector("#rst").onclick=()=>{Q=DEFAULT.slice();try{localStorage.removeItem("qs")}catch(e){}view()};
+  }else if(p=="rules"){
+    $.innerHTML=`<h1>Как отвечать</h1>
+    <div class="keys"><span><kbd>←</kbd> — да (верно)</span><span><kbd>→</kbd> — нет (неверно)</span><span><kbd>Пробел</kbd> — следующий вопрос</span></div>
+    <p>Перед каждым вопросом нажмите пробел, когда будете готовы. Отвечайте быстро, но без ошибок.</p>
+    <p><button class="pri" data-k=" ">Начать тренировку (пробел)</button></p>`;
+  }else if(p=="wait"){
+    $.innerHTML=`<p class="prog">${it.pr?"Тренировка":"Вопрос "+(S.i-PRACTICE.length)+" из "+Q.length}</p>
+    <div class="q">Готовы?</div><p><button class="pri" data-k=" ">Показать вопрос (пробел)</button></p>`;
+  }else if(p=="q"||p=="arm"){
+    $.innerHTML=`<p class="prog">${it.pr?"Тренировка":"Вопрос "+(S.i-PRACTICE.length)+" из "+Q.length}</p>
+    <div class="q">${esc(it.q)}</div>
+    <div class="keys"><button class="y" data-k="ArrowLeft">← Да</button><button class="n" data-k="ArrowRight">Нет →</button></div>`;
+    if(p=="arm")requestAnimationFrame(()=>requestAnimationFrame(()=>{S.t0=performance.now();S.phase="q"}));
+  }else if(p=="fb"){
+    const r=S.last;
+    $.innerHTML=`<div class="q">${esc(it.q)}</div>
+    <p class="${r.ok?"ok":"bad"}">${r.ok?"Верно":"Ошибка"}</p>
+    ${it.pr?`<p>Время: ${(r.rt/1000).toFixed(2)} с. Это тренировка, она не учитывается.</p>`:""}
+    <p><button class="pri" data-k=" ">Дальше (пробел)</button></p>`;
+  }else if(p=="main"){
+    $.innerHTML=`<h1>Тренировка окончена</h1><p>Дальше начнётся основной тест (${Q.length} вопросов). Отвечайте как можно быстрее.</p>
+    <p><button class="pri" data-k=" ">Начать тест (пробел)</button></p>`;
+  }else if(p=="end"){
+    $.innerHTML=`<h1>Спасибо!</h1><p>Отвечено вопросов: ${S.res.length}.</p><p id="sv">${!SCRIPT_URL?"Автосохранение не настроено.":S.sent===true?"Результаты сохранены автоматически.":S.sent===false?"Не удалось отправить результаты. Скачайте файл и передайте исследователю.":"Сохраняем результаты…"}</p>
+    <p><button id="dl">Скачать копию (CSV)</button></p><p id="msg"></p>
+    <p><button id="again">Пройти заново</button></p>`;
+    $.querySelector("#dl").onclick=exportCSV;
+    $.querySelector("#again").onclick=()=>{S.phase="start";view()};
+  }
+  $.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>key(b.dataset.k));
+}
+function begin(){
+  S.sid=Date.now().toString(36)+Math.random().toString(36).slice(2,6);S.sent=null;S.pid=$.querySelector("#pid").value.trim()||"anon";S.res=[];S.i=0;S.started=new Date().toISOString();
+  S.items=[...PRACTICE.map(a=>({q:a[0],a:a[1],pr:1})),...shuffle(Q).map(a=>({q:a[0],a:a[1],pr:0}))];
+  S.phase="rules";view();
+}
+function advance(){
+  S.i++;
+  if(S.i>=S.items.length){S.phase="end";try{localStorage.setItem("last",JSON.stringify(S.res))}catch(e){}save("complete")}
+  else if(S.i==PRACTICE.length)S.phase="main";
+  else S.phase="wait";
+  view();
+}
+function answer(v){
+  const rt=performance.now()-S.t0,it=S.items[S.i];
+  S.last={ok:v==it.a,rt};S.phase="fb";
+  if(!it.pr)S.res.push({order:S.i-PRACTICE.length+1,q:it.q,exp:it.a,ans:v,ok:v==it.a?1:0,rt:Math.round(rt)});
+  save("incomplete");view();
+}
+function key(k){
+  const p=S.phase;
+  if(k==" "){
+    if(p=="rules"){S.i=0;S.phase="wait";view()}
+    else if(p=="wait"){S.phase="arm";view()}
+    else if(p=="fb")advance();
+    else if(p=="main"){S.phase="wait";view()}
+  }else if(p=="q"){
+    if(k=="ArrowLeft")answer(1);else if(k=="ArrowRight")answer(0);
+  }
+}
+document.addEventListener("keydown",e=>{
+  if(e.repeat||/INPUT|TEXTAREA/.test(document.activeElement.tagName))return;
+  if(e.key==" "||e.key=="ArrowLeft"||e.key=="ArrowRight"){e.preventDefault();
+    if(e.key==" "&&document.activeElement.tagName=="BUTTON")document.activeElement.blur();
+    key(e.key)}
+});
+function buildCSV(status){
+  const q=s=>'"'+String(s).replace(/"/g,'""')+'"';
+  const head=["participant","session_id","status","session_start","order","question","expected","answer","correct","rt_ms"];
+  const rows=S.res.map(r=>[S.pid,S.sid,status,S.started,r.order,r.q,r.exp,r.ans,r.ok,r.rt].map(q).join(","));
+  return "\uFEFF"+[head.join(","),...rows].join("\r\n");
+}
+function save(status){
+  if(!SCRIPT_URL||!S.res.length)return;
+  fetch(SCRIPT_URL,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain;charset=utf-8"},
+    body:JSON.stringify({sid:S.sid,pid:S.pid,status,csv:buildCSV(status)})})
+  .then(()=>{S.sent=true}).catch(()=>{S.sent=false})
+  .finally(()=>{if(status=="complete"){const e=document.getElementById("sv");if(e)e.textContent=S.sent?"Результаты сохранены автоматически.":"Не удалось отправить результаты. Скачайте файл и передайте исследователю."}});
+}
+async function exportCSV(){
+  const data=buildCSV(S.res.length>=Q.length?"complete":"incomplete");
+  const name="results_"+S.pid.replace(/[^\wа-яА-ЯёЁ-]+/g,"_")+".csv",m=$.querySelector("#msg");
+  try{
+    if(typeof claude!=="undefined"){const d=await claude.use("downloads");if(d){await d.save({filename:name,data});m.textContent="Файл сохранён.";return}}
+    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([data],{type:"text/csv;charset=utf-8"}));
+    a.download=name;document.body.appendChild(a);a.click();a.remove();m.textContent="Файл сохранён."}
+  catch(e){m.textContent="Не удалось сохранить файл."}
+}
+view();
+</script>
+</body>
+</html>
